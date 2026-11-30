@@ -1,6 +1,28 @@
 # IQ Recorder and Scheduler for SDR#
 
-Preview 1.0.7.0 for SDR# 1922 Beta, Windows x64. Adds hourly windows around sunrise/sunset, removes recording JSON sidecars, reduces small-write flushing and increases short storage-stall tolerance. The version appears at the top of the plugin. Built with the Airspy VDK and .NET 10. Independent RF-quality comparison and long-duration validation remain outstanding.
+Preview 1.0.10.0 for SDR# 1922 Beta, Windows x64. Recordings continue through midnight without a calendar-triggered file split. Each file stays in the date folder where it began; a later recording starts in its own date folder. Configured file size/duration limits and container limits still apply. The 1.0.9 receiver-supervision fix, stop-cause diagnostics, configurable recording buffers and periodic WAV header checkpoints are retained. The installed DLL version appears in the full panel and compact launcher. Built with the Airspy VDK and .NET 10.
+
+## Midnight continuity in 1.0.10
+
+A midnight date change no longer closes the active file. For example, a recording from **23:57 to 00:07** stays in one file in the date folder for 23:57. The next recording at **00:57** goes into the new day's folder. This applies to scheduled and Record Now recordings, including continuous runs, without an additional setting.
+
+Files still split or stop at an explicitly configured size/duration limit, and ordinary RIFF container limits still require rollover. A new file created for one of those reasons uses its own starting date. RF64 remains the default for long recordings where container-driven rollover is unwanted. Existing IQ files and folders are not moved or combined.
+
+Native validation covers a full **9:59** controlled capture spanning local midnight, the next 00:57 start, standard/daylight time, a half-hour-offset time zone, all nine sample/container combinations, explicit split/stop limits, sample-by-sample continuity and real Baseband File Player input. See VALIDATION.json for the measured scope and limits. No physical overnight or NAS run was repeated for this small calendar change.
+
+## Retained receiver supervision fix from 1.0.9
+
+In 1.0.8, once a remote recording was more than 60 seconds old, a temporarily stale or unreadable status update could enter the start-acknowledgement timeout path and send Stop, even though the start had already been acknowledged. This was reproduced inside an isolated SDR# instance using the published 1.0.8 DLL. It does not require a full recording queue or a disk write failure.
+
+Version 1.0.9 applies that timeout only while a start remains unacknowledged. An acknowledged run stays tracked while the interface reports delayed receiver status. Fresh status can resume supervision; a reported completion clears the run normally. The receiving instance continues to own its recording duration. Delayed status does not prove that a receiver is still healthy or receiving IQ.
+
+Recording logs now include `stop_cause`, identifying requests such as a native StopRadio event, a remote Stop command and its token/reason, plugin shutdown or a requested recording stop. The existing `result` field remains available, including `Duration reached`, `Stopped` and recording failures. Logs remain in `RecordingLogs`; this does not reintroduce JSON sidecars beside IQ recordings.
+
+When upgrading, close the main SDR# instance and **all recording receiver instances**, including minimized windows, then replace the main plugin DLL and restart. Reopen the recording receivers through the plugin so they receive the updated DLL. Every participating instance must run 1.0.10; the parent checks receiver versions before starting a new capture. Keep backup DLLs outside SDR#'s plugin scan locations.
+
+For the first field comparison, repeat the same schedules and current destination/settings. Test different sunrise/sunset patterns, storage destinations or hardware/firmware changes in separate runs. The reproduced bug is a plausible explanation for field captures logged as `Stopped`, but matching receiver Stop-command records are needed to attribute a particular historical failure to it.
+
+Native validation covered acknowledgement, a stale heartbeat, unreadable status JSON, recovery, normal completion and the genuine unacknowledged-start timeout. At 912 kS/s, an actual six-second capture reached its exact sample target. Native source-stop and explicit remote-stop paths produced playable RF64 prefixes and distinct stop-cause logs. Daily folders and the absence of IQ JSON sidecars were also checked. These isolated checks are not an overnight NAS stress test. See `VALIDATION.json` for the checks and artifact hash.
 
 ## Optional compact Show/Hide panel
 
@@ -20,7 +42,7 @@ Hiding a window changes presentation only. SDR# must remain open for ongoing pla
 
 The preview ZIP is the package for users. The source ZIP is for developers. SDR# itself, radio drivers, personal settings, test recordings, and receiver connections are not included.
 
-Keep exactly one installed IQ Scheduler DLL under the Plugins tree. An older loose `Plugins\SDRSharp.IQScheduler.dll`, or another copy under `Plugins\Plugins`, can cause old code or duplicate plugin instances to load. With SDR# closed, move those old DLL copies to a backup folder **outside Plugins**, then extract the package at the installation root. Preserve SDRSharp.config and recordings. Verify **Plugin 1.0.7.0** appears after restarting.
+Keep exactly one installed IQ Scheduler DLL under the Plugins tree. An older loose `Plugins\SDRSharp.IQScheduler.dll`, or another copy under `Plugins\Plugins`, can cause old code or duplicate plugin instances to load. With SDR# closed, move those old DLL copies to a backup folder **outside Plugins**, then extract the package at the installation root. Preserve SDRSharp.config and recordings. Verify **Version 1.0.8.0** appears after restarting. Independently running receiver windows must also restart; starting a capture through an older worker is rejected with its loaded and required versions shown.
 
 ## Record now
 
@@ -75,6 +97,8 @@ Expand **File splitting / size limits** when needed. The editor keeps existing l
 
 Enabled schedules run automatically while the coordinating SDR# instance is open; there is no master scheduling switch. The list shows **Enabled** or **Disabled** separately from its **Select** checkboxes. Check one or more schedules, then choose **Enable Selected** or **Disable Selected**. **Select All** checks every schedule; it becomes **Clear Selection** when all are checked. Checking rows only selects them for an action and never changes whether they will record. The summary shows how many schedules are enabled and the next planned recording in the PC's local time. Jobs can be edited and disabled/re-enabled without deleting their settings. Disabling controls future starts; use **Stop Selected Schedule** to finish an active scheduled recording. Active edits default to the next occurrence. **Finish Current File and Apply Now** closes the current capture and starts a new one with the edited settings.
 
+Completing or failing a recording does not disable a recurring schedule. Its enabled state changes only through an explicit edit or enable/disable action. The last-run result remains in the selected schedule's details. Sorting the grid now refreshes rows by job ID rather than row position, keeping Enabled/Disabled and timing labels attached to the right schedule. Finishing/draining still counts as busy until the file has been finalized.
+
 Select **Delete Schedule…** to remove an unwanted plan. A confirmation defaults to No, and recordings are kept. Stop an active scheduled recording before deleting its plan. Disabling remains the reversible option for a plan you may want again.
 
 Upgrading from a version with a master switch preserves each schedule's own Enabled/Disabled state and ignores the old master setting. Previously enabled schedules are eligible to run even if the old master switch was off. Row-selection checkboxes are temporary and are cleared when SDR# restarts.
@@ -105,19 +129,45 @@ RF64 is different from Sony Wave64. The RF64 header follows [EBU Tech 3306-2009]
 
 I is followed by Q. The 8-bit PCM encoding is unsigned; 16-bit PCM is signed. Integer encoding rounds and clips to its representable range without automatic gain normalization. Float encoding preserves the received floating-point sample values. Lower bit depths reduce available precision; 8-bit is a deliberate space/precision tradeoff. Float files cannot restore precision or bandwidth already absent from the receiver/SpyServer stream. Full Available IQ preserves the incoming sample rate; Narrow IQ intentionally filters and reduces it. Compare receiver stream settings and playback processing before attributing a listening difference to the container.
 
-The chosen output folder is a root folder. Files are placed under `YYYY_MM_DD`, using the schedule's selected time zone or the PC's local time zone for Record Now. A continuous recording closes its file at midnight in that zone and continues into the next day's folder. This date rollover does not trigger Stop Recording unless a configured user file limit is also reached. DST days use their actual 23/24/25-hour boundaries.
+The chosen output folder is a root folder. Files are placed under `YYYY_MM_DD`, using the schedule's selected time zone or the PC's local time zone for Record Now. The date is chosen when each file starts. Midnight does not split an active file or change its folder. A later recording, or a new file required by an explicit/container limit, uses the date at that new file's start. Time-zone and DST rules still determine the local date; they do not add a file boundary.
 
 Filenames contain UTC start time (`Z`), center frequency, output sample rate, and unique session/file identifiers. The WAV header contains sample rate, format and sample count. **New recordings create only WAV files in the recording folders; `.wav.json` sidecars are no longer written.** Existing sidecars are left in place. Playback, Clock and IQ Reviewer use the WAV/name rather than those sidecars. Filename timestamps have one-second resolution; timing is estimated from host buffer arrival, not a calibrated hardware/GPS timestamp. Digital filter startup/group delay is not compensated in that estimate. Receiver coordination/settings still use internal JSON files outside recording folders; keep those files.
 
-The recorder reports disk/write errors, input rate changes, retunes, and buffer overruns. Normal Stop drains accepted input and closes the WAV header. A crash, power loss, or forced process termination can leave the current file unfinished. Long-running high-rate and multiple-device captures still need testing.
+The recorder reports disk/write errors, input rate changes, retunes, and buffer overruns. Stop first detaches capture, then drains accepted input on the writer thread and finalizes the file. The UI remains responsive during this drain; the receiver remains busy for scheduling purposes until finalization completes. SDR# shutdown still waits for the worker to finish. A broken destination can prevent finalization, and an operating-system network write may take time to return. Long-running high-rate and multiple-device captures still need field testing.
+
+## Buffers / Storage
+
+Open **Buffers / Storage…** at the top of the full interface. These preferences apply to NEW manual and scheduled recordings, including starts sent to independent receivers. Active captures keep their original buffers. Preferences are saved on normal SDR# exit.
+
+| Setting | Default | Supported range |
+|---|---:|---:|
+| Input IQ queue requested | 60 seconds | 1–600 seconds |
+| Maximum IQ queue memory per active receiver | 512 MiB | 16–4096 MiB |
+| Application file-write buffer | 1024 KiB | 16–16384 KiB |
+| WAV header checkpoint interval | 5 seconds | 1–60 seconds |
+| Request durable checkpoints | Off | On / Off |
+
+The IQ queue uses SDR#'s native fixed 8,192-complex-frame slots. Sample capacity and block count are linked: there is no separate variable-block descriptor queue. The dialog shows the effective block count, complex-frame count, memory and seconds at the current window's sample rate. At 912 kS/s the default is 6,682 blocks, 54,738,944 complex frames, approximately 417.6 MiB and 60.02 seconds per active receiver. Two such receivers reserve approximately 835.3 MiB for their IQ queues, plus file buffers, DSP and the rest of SDR#. Higher sample rates may hit the memory cap and provide much less than the requested time.
+
+The file-write buffer is the application's .NET FileStream buffer, separate from the IQ queue. Windows and NAS write-back caches remain system-managed; this setting does not reserve an explicit amount of OS/NAS cache. The recorder handles its own file I/O on a dedicated worker, never on the incoming IQ callback. Increasing memory absorbs temporary stalls but cannot compensate indefinitely for an unavailable destination or sustained writes slower than the incoming stream.
+
+At 912 kS/s, PCM16 IQ requires approximately 3.648 MB/s per receiver (7.296 MB/s for two). Queue memory uses the incoming float-complex representation, so its size is not reduced by selecting an 8-bit or 16-bit output file. A fast average NAS transfer rate can still hide stalls that exceed available queue time. Disk recording technology alone does not identify the cause of a failed capture.
+
+## Checkpoints and interrupted files
+
+During recording, the writer periodically updates RIFF/RF64 size/sample-count fields and restores the append position. A handled stop or overrun drains accepted samples and closes the header to the final saved extent, provided storage remains writable. It never silently joins IQ across an overrun gap. The capture stops at the first input it cannot accept, and the accepted prefix is preserved.
+
+Periodic checkpoints improve abrupt-interruption recovery: a file can retain a playable declared prefix even if the process never reaches normal Close. They do not guarantee recovery of all RAM-queued samples or bytes beyond the latest checkpoint. A crash, NAS disconnect, damaged/partially written header or power loss can still require file repair. The selected sample/container format remains unchanged.
+
+**Request durable checkpoints** uses `FileStream.Flush(true)` to request flushing intermediate buffers as well. This can substantially increase disk/NAS stalls; it is optional and off by default. It cannot establish what a remote server or drive actually retained after a hardware power failure. Windows' cache behavior and the .NET buffer/flush distinction are documented by [Microsoft File Caching](https://learn.microsoft.com/en-us/windows/win32/fileio/file-caching), [FileStream BufferSize](https://learn.microsoft.com/en-us/dotnet/api/system.io.filestreamoptions.buffersize?view=net-10.0), and [FileStream Flush](https://learn.microsoft.com/en-us/dotnet/api/system.io.filestream.flush?view=net-10.0).
 
 ## Short files and recording diagnostics
 
-Version 1.0.7 targets about eight seconds of input buffering, bounded between 8 and 128 MiB per active recording. At 912 kS/s the queue is about 56 MiB; very high rates reach the memory cap sooner. This improves tolerance of brief storage/processing pauses and does not fix an unavailable destination, disconnecting receiver or sustained write speed below the recording rate. An overrun still stops recording explicitly rather than silently omitting IQ samples.
+Version 1.0.7 used roughly eight seconds of input buffering. Version 1.0.8 defaults to 60 seconds within a per-receiver memory cap and makes these settings configurable. On an overrun, it stops accepting new input and preserves the accepted backlog instead of abandoning it. Input writes are divided at native slot boundaries so a partial callback prefix remains counted exactly. Stop/finalization is asynchronous during ordinary operation.
 
 Buffered data is flushed/published roughly every quarter second of captured samples, and completely at file rollover or stop. Live Rewind sees only flushed samples, so its readable recording tail can lag by that interval. Closing still finalizes all accepted data. This removes the former flush on every 8,192-sample writer block.
 
-Each receiver retains a completion record under **RecordingLogs** beside its own `SDRSharp.exe`. The `.log` records actual versus requested duration, queue capacity, last file and the stop/error reason. Independent receiver logs are under that receiver's `RecordingReceivers` directory. These logs are outside the IQ destination and do not create a sidecar per WAV; logging is best effort if the installation folder cannot be written.
+Each receiver retains a completion record under **RecordingLogs** beside its own `SDRSharp.exe`. Use **Recording Logs…** to open the current window's log folder, or select a schedule using another receiver to open that receiver's folder. The `.log` records loaded plugin version, actual/requested duration, accepted sample count, queue capacity/block count, peak queued time, longest file-I/O call, last file and stop/error reason. Independent receiver logs are under that receiver's `RecordingReceivers` directory. These logs are outside the IQ destination and do not create a sidecar per WAV; logging is best effort if the installation folder cannot be written. A schedule's last-run message and log path are retained in its details and saved at normal exit.
 
 Very short files in the middle of an otherwise normal TOH run can indicate an interrupted capture. A 33 KiB PCM16/RF64 file is approximately one writer block, not a ten-minute recording. A short first/last window at an exact solar boundary or midnight/file split can instead be intentional; inspect the plan preview and diagnostic log. If a problem recurs, retain the affected filename and that receiver's log. The reported overnight issue has not been reproduced on the reporting user's hardware/storage, so its original cause remains unconfirmed.
 
@@ -125,7 +175,7 @@ Very short files in the middle of an otherwise normal TOH run can indicate an in
 
 Release build: 0 warnings, 0 errors. Tests ran inside SDR# 1922 with its native DSP and Baseband File Player:
 
-Version 1.0.7 validation is supplied in `VALIDATION.json`: screenshot-equivalent Night Watch durations, sunrise/sunset TOH intersections including DST transition dates, solar editor controls and persistence, a controlled two-second file-open stall in instrumented old/new worker copies, and an unmodified-release native controller capture with exact sample counts and WAV-only output. The instrumented worker test also checks date rollover, file limits and flushed Live Rewind indexing. This establishes a storage-stall failure mechanism and improved tolerance; it does not diagnose the reporting user's drive. The older checks below describe historical validation of their respective versions.
+Version 1.0.8 validation is supplied in `VALIDATION.json`: controlled 1.0.7/new-worker comparisons with a ten-second file-open stall, a mid-write pause, deliberate queue overrun with irregular callback sizes, exact saved sample sequences, open-file header checkpoints across all nine sample/container combinations, zero steady input/checkpoint allocations, intentional midnight segmentation, narrow resampling, native controller capture, recurring-job enabled state after success/failure, sorted-row identity, buffer UI/persistence, stale worker-version rejection and Live Rewind stop/new-buffer integration. Tests used native SDR# and controlled recorded IQ; the optional Live Rewind integration copy changed only its source classification to accept that recording as simulated live input. The release Scheduler DLL was unchanged by test instrumentation. This confirms behavior under the tested conditions, not the cause or resolution of the reporting user's actual NAS failures. Existing schedule-planning logic is unchanged from 1.0.7; its solar/DST validation remains historical evidence.
 
 - Six-second 20 kS/s narrow recording: exactly 120,000 complex samples across four files.
 - Stop-at-limit: one 1.98-second file, no restart.
@@ -154,7 +204,7 @@ dotnet build .\IQScheduler\SDRSharp.IQScheduler.csproj -c Release -p:SDRSharpDir
 
 Close the target SDR# instance first. The project deploys into its `Plugins\SDRSharp.IQScheduler` directory. SDK reference assemblies are compile-time only; SDR# supplies the runtime libraries. No external NuGet package is required. The source package excludes the test instrumentation and receiver runtime copies.
 
-Implementation notes: the RawIQ callback copies into a bounded native ring without file I/O or blocking. A worker performs native resampling/filtering and WAV writing. Native resources and the small per-file sidecar/name allocations occur at recording/file boundaries. Stop unregisters the stream hook before draining its final partial block, so accepted samples are preserved without recording padding.
+Implementation notes: the RawIQ callback copies into a bounded native ring without file I/O or blocking. A worker performs native resampling/filtering and WAV writing. Native resources and the small per-file name/index allocations occur at recording/file boundaries. Stop unregisters the stream hook before draining its final partial block, so accepted samples are preserved without recording padding.
 
 The two tab contents receive their own theme pass, including after theme changes, because SDR#'s normal recursive theme pass does not visit TabControl pages. The containing plugin panel keeps the host's normal theme handling.
 
